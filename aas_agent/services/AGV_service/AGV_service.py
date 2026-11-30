@@ -54,6 +54,7 @@ class AGVService(BaseOperationService):
             self._config.base_url,
             self._config.agv_submodel_id,
         )
+        self._refresh_interval_seconds = self._get_refresh_interval_seconds()
         self._value_idshort = self._config.value_idshort
         self._min_number_red_parts = self._config.min_number_red_parts
         self._min_battery_allowed_idshort = self._config.min_battery_allowed_idshort
@@ -96,14 +97,34 @@ class AGVService(BaseOperationService):
             self._monitor_thread.start()
 
     def _battery_monitor_loop(self) -> None:
-        """Background loop to update battery level every 5 minutes."""
+        """Background loop to update battery level at the configured interval."""
         # wait() returns False if the time elapsed, or True if the event was set (meaning we should stop)
-        while not self._stop_monitor.wait(self._config.AGV.Battery_interval_seconds):  
+        while not self._stop_monitor.wait(self._refresh_interval_seconds):
             self._battery_level = self.check_battery_level()
             self.update_battery_charge()
             self.check_and_dispatch()
             self.check_and_charge()
             logger.info(f"Scheduled Update: Battery level is {self._battery_level}%")
+
+    def _get_refresh_interval_seconds(self) -> int:
+        """Read the refresh interval from the AGV submodel or use its configured fallback."""
+        fallback = self._config.AGV.Battery_interval_seconds
+        if fallback <= 0:
+            raise ValueError("AGV.Battery_interval_seconds must be positive")
+
+        value = self._agv_client.get_value("refresh_intervall")
+        try:
+            interval = int(value)
+            if interval <= 0:
+                raise ValueError("refresh interval must be positive")
+        except (TypeError, ValueError):
+            logger.warning(
+                "Could not read a positive refresh_intervall from the AAS; "
+                "using configured fallback of %s seconds",
+                fallback,
+            )
+            return fallback
+        return interval
 
     def stop(self) -> None:
         """Stop the background thread gracefully."""
@@ -175,6 +196,7 @@ class AGVService(BaseOperationService):
                 status.temperature,
             )
             self._robot_status = str(status.aramStatus).strip().lower()
+            self.update_agv_status(status.aramStatus)
             battery_level = status.stateOfCharge
             logger.info(f"Battery level fetched: {battery_level}%")
             with self._battery_level_lock:
@@ -182,6 +204,7 @@ class AGVService(BaseOperationService):
             return battery_level
         except Exception as e:
             logger.error(f"Failed to fetch battery level: {e}")
+            self.update_agv_status(None)
             with self._battery_level_lock:
                 self._battery_level = None
             return None
@@ -196,6 +219,14 @@ class AGVService(BaseOperationService):
             logger.info(f"Battery charge uploaded: {value}%")
         else:
             logger.error(f"Failed to upload battery charge: {value}")
+
+    def update_agv_status(self, status: str | None) -> None:
+        """Upload the current robot status to the AGV submodel."""
+        value = status if status is not None else "404"
+        if self._agv_client.set_value("agv_status", value):
+            logger.info(f"AGV status uploaded: {value}")
+        else:
+            logger.error(f"Failed to upload AGV status: {value}")
 
     def check_and_dispatch(self) -> None:
         """Send the AGV for replenishment when supply and battery levels allow it."""
@@ -293,33 +324,3 @@ class AGVService(BaseOperationService):
             )
         except Exception as e:
             logger.error(f"Failed to send AGV to charge: {e}")
-
-
-
-    # def check_and_dispatch(self) -> None:
-    #     """Check battery and supply levels, then dispatch AGV if conditions are met."""
-    #     battery_level = self.amr.status.stateOfCharge
-    #     current_supply = self.get_current_supply()
-
-    #     logger.info(f"Battery Level: {battery_level}%, Current Supply: {current_supply}")
-
-    #     if current_supply < 5 and battery_level > 20:
-    #         logger.info("Conditions met. Sending AGV to replenish supply.")
-    #         self.send_robot()
-    #     else:
-    #         logger.info("Conditions not met. AGV remains idle.")
-
-    # def send_robot(self) -> None:
-    #     """Send the robot to the destination."""
-    #     try:
-    #         # Replace with the actual PyARCL command to send the robot
-    #         # e.g., self.amr.send_job("ReplenishSupply")
-    #         logger.info("Robot dispatched successfully.")
-    #     except Exception as e:
-    #         logger.error(f"Failed to dispatch robot: {e}")
-
-
-
-
-
-     

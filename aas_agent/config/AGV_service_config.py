@@ -13,14 +13,14 @@ class SubmodelElementConfig:
 
 @dataclass
 class AGVConfig:
-    """Configuration for aggregation settings in the emission service."""
-    Battery_interval_seconds: int = 300    # Intervall zwischen Battery readings
+    """Configuration for AGV battery monitoring."""
+    Battery_interval_seconds: int = 30    # Fallback interval between battery readings
 
 
 @dataclass
 class AGVServiceConfig:
-    """Configuration for the emission service."""
-    robot_enabled: bool = False
+    """Configuration for the AGV service."""
+    robot_enabled: bool = True
     robot_host: str = "192.168.10.28"
     robot_password: str = "zhaw"
     robot_port: int = 7171
