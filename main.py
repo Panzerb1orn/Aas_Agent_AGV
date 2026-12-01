@@ -120,6 +120,7 @@ def main() -> None:
                         "refresh_intervall",
                         "robot_stop",
                         "do_task",
+                        *[f"robot_output[{index}]" for index in range(10)],
                     ],
                 ),
             ],

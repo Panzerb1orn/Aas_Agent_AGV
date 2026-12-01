@@ -208,6 +208,15 @@ latest AGV info, warning, or error log message. The separate `agv_status`
 property is excluded from `info`.
 Changes to watched control properties, including `refresh_intervall`, are
 reconciled from MQTT events; output properties are not watched.
+Add Boolean properties `i1` through `i10` inside the AGV submodel's
+`robot_input` SubmodelElementList to receive the matching robot digital inputs.
+They are written through `robot_input[0]` through `robot_input[9]` and refreshed
+along with robot status.
+Add Boolean properties `o1` through `o10` inside the AGV submodel's
+`robot_output` SubmodelElementList to command the matching robot digital
+outputs. Their watched AAS paths are `robot_output[0]` through
+`robot_output[9]`. Changes are applied through MQTT events; output changes are
+also applied once at startup and blocked while `robot_stop` is true.
 
 The default MQTT filter is `basyx/submodelrepository/submodel/updated` for BaSyx Go.
 On a matching `io.admin-shell.submodel.updated.v1` CloudEvent, the handler reads

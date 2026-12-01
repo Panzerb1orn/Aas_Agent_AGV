@@ -16,6 +16,7 @@ class AGVLocScoreTests(unittest.TestCase):
         service._agv_client = Mock()
         service._agv_client.set_value.return_value = True
         service.amr = Mock()
+        service.amr.inputs = SimpleNamespace(inputList=[])
         service.amr.status = SimpleNamespace(
             aramStatus="idle",
             stateOfCharge=78,

@@ -1,16 +1,16 @@
 """AGV_service-py - Reads AGV Battery Percentage, current supply in Production Storage and sends job to AGV if necessary."""
 
+from collections.abc import Callable
 import json
 import logging
 import threading
 
 from basyx.aas import model
 
-from ...PyARCL.PyARCL import Robot
-
 from ...config.AGV_service_config import AGVServiceConfig
 from ...core.base_operation_service import BaseOperationService, GuardResult
 from ...core.utils.submodel_repository import SubmodelRepository
+from ...PyARCL.PyARCL import Robot
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,10 @@ class AGVService(BaseOperationService):
         self._min_battery_allowed_idshort = self._config.min_battery_allowed_idshort
         self._robot_stop_idshort = self._config.robot_stop_idshort
         self._do_task_idshort = self._config.do_task_idshort
+        self._digital_output_paths = tuple(
+            (f"o{number}", f"robot_output[{number - 1}]")
+            for number in range(1, 11)
+        )
         self._replenishment_goal = self._config.replenishment_goal
         self._dispatch_sent = False
         self._charging_sent = False
@@ -120,9 +124,15 @@ class AGVService(BaseOperationService):
         )
         self.register(self.update_robot_stop, topic=self._robot_stop_idshort)
         self.register(self.update_do_task, topic=self._do_task_idshort)
+        for output_id, output_path in self._digital_output_paths:
+            self.register(
+                self._make_digital_output_operation(output_id, output_path),
+                topic=output_path,
+            )
 
         # ── Load initial values ────────────────────────────────────────────
         self.update_robot_stop()
+        self.initialize_digital_outputs()
         self._current_supply = self.update_current_supply()
         self._min_supply = self.update_min_supply()
         self._min_battery_allowed = self.update_min_battery_allowed()
@@ -355,6 +365,7 @@ class AGVService(BaseOperationService):
                 self._battery_level = None
             return None
 
+        self.update_digital_inputs()
         try:
             status = self.amr.status
             self._logger.info(
@@ -381,6 +392,110 @@ class AGVService(BaseOperationService):
             with self._battery_level_lock:
                 self._battery_level = None
             return None
+
+    def update_digital_inputs(self) -> None:
+        """Copy robot inputs i1 through i10 to matching AAS properties."""
+        if not self._config.robot_enabled or self.amr is None:
+            return
+
+        try:
+            inputs = self.amr.inputs
+        except Exception:
+            self._logger.exception("Failed to read robot digital inputs")
+            return
+
+        input_names = set(inputs.inputList)
+        expected_names = [f"i{number}" for number in range(1, 11)]
+        missing_names = [name for name in expected_names if name not in input_names]
+        if missing_names:
+            self._logger.error(
+                "Robot does not expose expected digital inputs: %s",
+                missing_names,
+            )
+
+        updated_values = []
+        for index, name in enumerate(expected_names):
+            if name not in input_names:
+                continue
+            try:
+                value = "true" if inputs[name] else "false"
+            except Exception:
+                self._logger.exception("Failed to read robot digital input %s", name)
+                continue
+
+            aas_path = f"robot_input[{index}]"
+            if self._agv_client.set_value(aas_path, value):
+                updated_values.append(f"{name}={value}")
+            else:
+                self._logger.error(
+                    "Failed to upload robot digital input %s at %s",
+                    name,
+                    aas_path,
+                )
+
+        if updated_values:
+            self._logger.info("Robot digital inputs updated: %s", ", ".join(updated_values))
+
+    def _make_digital_output_operation(
+        self, output_id: str, output_path: str
+    ) -> Callable[[str], None]:
+        """Create an operation that applies one AAS digital output to the robot."""
+        def update_output(payload: str = "") -> None:
+            self.update_digital_output(output_id, output_path)
+
+        update_output.__name__ = f"update_digital_output_{output_id}"
+        return update_output
+
+    def initialize_digital_outputs(self) -> None:
+        """Apply the current AAS output values once during service startup."""
+        for output_id, output_path in self._digital_output_paths:
+            self.update_digital_output(output_id, output_path)
+
+    def update_digital_output(
+        self, output_id: str, output_path: str, payload: str = ""
+    ) -> None:
+        """Apply one Boolean AAS list value to the same-named robot output."""
+        value = self._agv_client.get_value(output_path)
+        if value is None:
+            self._logger.error("Failed to read AAS digital output %s", output_id)
+            return
+
+        normalized_value = value.strip().lower()
+        if normalized_value not in {"true", "false", "1", "0"}:
+            self._logger.error(
+                "Invalid Boolean value for AAS digital output %s: %r",
+                output_id,
+                value,
+            )
+            return
+        output_state = normalized_value in {"true", "1"}
+
+        if not self._config.robot_enabled or self.amr is None:
+            self._logger.error(
+                "Cannot set robot digital output %s: robot operation disabled",
+                output_id,
+            )
+            return
+
+        with self._robot_command_lock:
+            if not self._robot_motion_allowed():
+                self._logger.info(
+                    "Robot digital output %s blocked by robot_stop",
+                    output_id,
+                )
+                return
+            try:
+                self.amr.outputs[output_id] = output_state
+                self._logger.info(
+                    "Robot digital output %s set to %s",
+                    output_id,
+                    normalized_value,
+                )
+            except Exception:
+                self._logger.exception(
+                    "Failed to set robot digital output %s",
+                    output_id,
+                )
 
     def update_battery_charge(self) -> None:
         """Upload the current battery level to the AGV submodel."""
