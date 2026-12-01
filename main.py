@@ -101,7 +101,7 @@ def main() -> None:
                 SubmodelWatch(
                     base_url=LOCAL_AAS,
                     submodel_id=(
-                        "https://www.example.com/subodel/partstorage/1"
+                       "https://example.com/ids/sm/1665_5463_6950_6520"
                     ),
                     services=[agv_service],
                     operation_topics=[
@@ -112,11 +112,12 @@ def main() -> None:
                 SubmodelWatch(
                     base_url=LOCAL_AAS,
                     submodel_id=(
-                        "https://www.example.com/subodel/agv/1"
+                        "https://example.com/ids/sm/6603_7532_6748_8337"
                     ),
                     services=[agv_service],
                     operation_topics=[
                         "min_battery_allowed",
+                        "refresh_intervall",
                         "robot_stop",
                         "do_task",
                     ],

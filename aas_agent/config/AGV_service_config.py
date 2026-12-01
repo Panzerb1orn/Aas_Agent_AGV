@@ -20,14 +20,14 @@ class AGVConfig:
 @dataclass
 class AGVServiceConfig:
     """Configuration for the AGV service."""
-    robot_enabled: bool = True
+    robot_enabled: bool = False
     robot_host: str = "192.168.10.28"
     robot_password: str = "zhaw"
     robot_port: int = 7171
     base_url: str = "http://localhost:8082"
     product_url: str = "http://localhost:8082"
-    submodel_id: str = "https://www.example.com/subodel/partstorage/1"
-    agv_submodel_id: str = "https://www.example.com/subodel/agv/1"
+    submodel_id: str = "https://example.com/ids/sm/1665_5463_6950_6520"
+    agv_submodel_id: str = "https://example.com/ids/sm/6603_7532_6748_8337"
     sensor: SubmodelElementConfig = field(
         default_factory=lambda: SubmodelElementConfig(
             "http://localhost:8082",
@@ -41,6 +41,7 @@ class AGVServiceConfig:
     value_idshort: str = "Red_parts"
     min_number_red_parts: str = "min_number_red_parts"
     min_battery_allowed_idshort: str = "min_battery_allowed"
+    refresh_interval_idshort: str = "refresh_intervall"
     robot_stop_idshort: str = "robot_stop"
     do_task_idshort: str = "do_task"
     info_idshort: str = "info"

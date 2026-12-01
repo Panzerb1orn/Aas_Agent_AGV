@@ -176,6 +176,7 @@ agent_config = AgentConfig(
                 services=services,
                 operation_topics=[
                     "min_battery_allowed",
+                    "refresh_intervall",
                     "robot_stop",
                     "do_task",
                 ],
@@ -205,6 +206,8 @@ are also blocked while `robot_stop` is true.
 Add a string property with idShort `info` to the AGV submodel to receive the
 latest AGV info, warning, or error log message. The separate `agv_status`
 property is excluded from `info`.
+Changes to watched control properties, including `refresh_intervall`, are
+reconciled from MQTT events; output properties are not watched.
 
 The default MQTT filter is `basyx/submodelrepository/submodel/updated` for BaSyx Go.
 On a matching `io.admin-shell.submodel.updated.v1` CloudEvent, the handler reads

@@ -73,6 +73,8 @@ class AGVService(BaseOperationService):
         self._robot_stop_lock = threading.Lock()
         self._robot_command_lock = threading.Lock()
         self._robot_stop: bool | None = None
+        self._refresh_interval_lock = threading.Lock()
+        self._refresh_interval_changed = threading.Event()
 
         # ── Clients ───────────────────────────────────────────────────────
         self._part_storage_client = SubmodelRepository(
@@ -90,6 +92,7 @@ class AGVService(BaseOperationService):
             self._info_idshort,
         )
         self._logger.addHandler(self._info_log_handler)
+        self._refresh_interval_idshort = self._config.refresh_interval_idshort
         self._refresh_interval_seconds = self._get_refresh_interval_seconds()
         self._value_idshort = self._config.value_idshort
         self._min_number_red_parts = self._config.min_number_red_parts
@@ -110,6 +113,10 @@ class AGVService(BaseOperationService):
         self.register(
             self.update_min_battery_allowed,
             topic=self._min_battery_allowed_idshort,
+        )
+        self.register(
+            self.update_refresh_interval,
+            topic=self._refresh_interval_idshort,
         )
         self.register(self.update_robot_stop, topic=self._robot_stop_idshort)
         self.register(self.update_do_task, topic=self._do_task_idshort)
@@ -139,8 +146,16 @@ class AGVService(BaseOperationService):
 
     def _battery_monitor_loop(self) -> None:
         """Background loop to update battery level at the configured interval."""
-        # wait() returns False if the time elapsed, or True if the event was set (meaning we should stop)
-        while not self._stop_monitor.wait(self._refresh_interval_seconds):
+        while not self._stop_monitor.is_set():
+            with self._refresh_interval_lock:
+                interval = self._refresh_interval_seconds
+            interval_changed = self._refresh_interval_changed.wait(interval)
+            self._refresh_interval_changed.clear()
+            if self._stop_monitor.is_set():
+                break
+            if interval_changed:
+                continue
+
             self._battery_level = self.check_status()
             self.update_battery_charge()
             self.check_and_dispatch()
@@ -153,7 +168,7 @@ class AGVService(BaseOperationService):
         if fallback <= 0:
             raise ValueError("AGV.Battery_interval_seconds must be positive")
 
-        value = self._agv_client.get_value("refresh_intervall")
+        value = self._agv_client.get_value(self._refresh_interval_idshort)
         try:
             interval = int(value)
             if interval <= 0:
@@ -165,11 +180,27 @@ class AGVService(BaseOperationService):
                 fallback,
             )
             return fallback
+        self._logger.info(
+            "Battery refresh interval loaded from AAS: %s seconds",
+            interval,
+        )
+        return interval
+
+    def update_refresh_interval(self, payload: str = "") -> int:
+        """Read and apply an updated AAS battery refresh interval."""
+        interval = self._get_refresh_interval_seconds()
+        with self._refresh_interval_lock:
+            changed = interval != self._refresh_interval_seconds
+            self._refresh_interval_seconds = interval
+        if changed:
+            self._refresh_interval_changed.set()
+            self._logger.info("Refresh interval updated from AAS: %s seconds", interval)
         return interval
 
     def stop(self) -> None:
         """Stop the background thread gracefully."""
         self._stop_monitor.set()
+        self._refresh_interval_changed.set()
         if self._monitor_thread is not None and self._monitor_thread.is_alive():
             self._monitor_thread.join()
         super().stop()
@@ -212,6 +243,7 @@ class AGVService(BaseOperationService):
                 f"Minimum allowed battery fetched: {self._min_battery_allowed}%"
             )
             self.check_and_dispatch()
+            self.check_and_charge()
             return self._min_battery_allowed
         except (TypeError, ValueError) as e:
             self._logger.error(f"Failed to parse minimum allowed battery: {e}")
