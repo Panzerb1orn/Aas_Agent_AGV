@@ -41,6 +41,9 @@ class AGVServiceConfig:
     value_idshort: str = "Red_parts"
     min_number_red_parts: str = "min_number_red_parts"
     min_battery_allowed_idshort: str = "min_battery_allowed"
+    robot_stop_idshort: str = "robot_stop"
+    do_task_idshort: str = "do_task"
+    info_idshort: str = "info"
     replenishment_goal: str = "ProductionStorage"
 
     # Aggregation settings

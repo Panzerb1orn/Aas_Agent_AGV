@@ -1,5 +1,6 @@
 """AGV_service-py - Reads AGV Battery Percentage, current supply in Production Storage and sends job to AGV if necessary."""
 
+import json
 import logging
 import threading
 
@@ -12,6 +13,33 @@ from ...core.base_operation_service import BaseOperationService, GuardResult
 from ...core.utils.submodel_repository import SubmodelRepository
 
 logger = logging.getLogger(__name__)
+
+
+class AASInfoLogHandler(logging.Handler):
+    """Write the latest AGV log message to the configured AAS property."""
+
+    def __init__(self, client: SubmodelRepository, id_short: str) -> None:
+        super().__init__(level=logging.INFO)
+        self._client = client
+        self._id_short = id_short
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s: %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if message.startswith("AGV status uploaded:"):
+            return
+
+        try:
+            if not self._client.set_value(self._id_short, self.format(record)):
+                logger.error(
+                    "Failed to write AGV log message to AAS property %s",
+                    self._id_short,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to write AGV log message to AAS property %s",
+                self._id_short,
+            )
 
 
 class AGVService(BaseOperationService):
@@ -42,8 +70,9 @@ class AGVService(BaseOperationService):
         # ── Locks ─────────────────────────────────────────────────────────
         self._battery_level_lock = threading.Lock()
         self._battery_level: int | None = None
-        # self._aggregation_lock     = threading.Lock()
-        # self._CFSubmodel_lock      = threading.Lock()        
+        self._robot_stop_lock = threading.Lock()
+        self._robot_command_lock = threading.Lock()
+        self._robot_stop: bool | None = None
 
         # ── Clients ───────────────────────────────────────────────────────
         self._part_storage_client = SubmodelRepository(
@@ -54,10 +83,19 @@ class AGVService(BaseOperationService):
             self._config.base_url,
             self._config.agv_submodel_id,
         )
+        self._info_idshort = self._config.info_idshort
+        self._logger = logging.getLogger(f"{__name__}.AGVService.{id(self)}")
+        self._info_log_handler = AASInfoLogHandler(
+            self._agv_client,
+            self._info_idshort,
+        )
+        self._logger.addHandler(self._info_log_handler)
         self._refresh_interval_seconds = self._get_refresh_interval_seconds()
         self._value_idshort = self._config.value_idshort
         self._min_number_red_parts = self._config.min_number_red_parts
         self._min_battery_allowed_idshort = self._config.min_battery_allowed_idshort
+        self._robot_stop_idshort = self._config.robot_stop_idshort
+        self._do_task_idshort = self._config.do_task_idshort
         self._replenishment_goal = self._config.replenishment_goal
         self._dispatch_sent = False
         self._charging_sent = False
@@ -73,15 +111,18 @@ class AGVService(BaseOperationService):
             self.update_min_battery_allowed,
             topic=self._min_battery_allowed_idshort,
         )
+        self.register(self.update_robot_stop, topic=self._robot_stop_idshort)
+        self.register(self.update_do_task, topic=self._do_task_idshort)
 
         # ── Load initial values ────────────────────────────────────────────
+        self.update_robot_stop()
         self._current_supply = self.update_current_supply()
         self._min_supply = self.update_min_supply()
         self._min_battery_allowed = self.update_min_battery_allowed()
         if self._config.robot_enabled:
-            self._battery_level = self.check_battery_level()
+            self._battery_level = self.check_status()
         else:
-            logger.info("Robot operation disabled")
+            self._logger.info("Robot operation disabled")
         self.update_battery_charge()
         self.check_and_dispatch()
         self.check_and_charge()
@@ -100,11 +141,11 @@ class AGVService(BaseOperationService):
         """Background loop to update battery level at the configured interval."""
         # wait() returns False if the time elapsed, or True if the event was set (meaning we should stop)
         while not self._stop_monitor.wait(self._refresh_interval_seconds):
-            self._battery_level = self.check_battery_level()
+            self._battery_level = self.check_status()
             self.update_battery_charge()
             self.check_and_dispatch()
             self.check_and_charge()
-            logger.info(f"Scheduled Update: Battery level is {self._battery_level}%")
+            self._logger.info(f"Scheduled Update: Battery level is {self._battery_level}%")
 
     def _get_refresh_interval_seconds(self) -> int:
         """Read the refresh interval from the AGV submodel or use its configured fallback."""
@@ -118,7 +159,7 @@ class AGVService(BaseOperationService):
             if interval <= 0:
                 raise ValueError("refresh interval must be positive")
         except (TypeError, ValueError):
-            logger.warning(
+            self._logger.warning(
                 "Could not read a positive refresh_intervall from the AAS; "
                 "using configured fallback of %s seconds",
                 fallback,
@@ -137,26 +178,26 @@ class AGVService(BaseOperationService):
         """Fetch the current supply from the AAS."""
         try:
             response = self._part_storage_client.get_value(self._value_idshort)
-            logger.info(f"Current supply fetched: {response}")
+            self._logger.info(f"Current supply fetched: {response}")
 
             self._current_supply = int(response)
             self.check_and_dispatch()
             return self._current_supply
         except Exception as e:
-            logger.error(f"Failed to fetch supply from AAS: {e}")
+            self._logger.error(f"Failed to fetch supply from AAS: {e}")
             return None
         
     def update_min_supply(self, payload: str = "") -> int | None:
         """Fetch the minimum supply from the AAS."""
         try:
             response = self._part_storage_client.get_value(self._min_number_red_parts)
-            logger.info(f"Minimum supply fetched: {response}")
+            self._logger.info(f"Minimum supply fetched: {response}")
 
             self._min_supply = int(response)
             self.check_and_dispatch()
             return self._min_supply
         except Exception as e:
-            logger.error(f"Failed to fetch minimum supply from AAS: {e}")
+            self._logger.error(f"Failed to fetch minimum supply from AAS: {e}")
             return None
 
     def update_min_battery_allowed(self, payload: str = "") -> int | None:
@@ -167,26 +208,124 @@ class AGVService(BaseOperationService):
                 raise ValueError("AAS returned no value")
 
             self._min_battery_allowed = int(response)
-            logger.info(
+            self._logger.info(
                 f"Minimum allowed battery fetched: {self._min_battery_allowed}%"
             )
             self.check_and_dispatch()
             return self._min_battery_allowed
         except (TypeError, ValueError) as e:
-            logger.error(f"Failed to parse minimum allowed battery: {e}")
+            self._logger.error(f"Failed to parse minimum allowed battery: {e}")
             return None
 
-    def check_battery_level(self) -> int | None:
+    def update_robot_stop(self, payload: str = "") -> bool | None:
+        """Refresh the AAS motion-stop flag and apply its transition."""
+        value = self._agv_client.get_value(self._robot_stop_idshort)
+        if value is None:
+            self._logger.error("Failed to read robot stop flag from AAS")
+            stop_requested = None
+        elif value.strip().lower() in {"true", "false"}:
+            stop_requested = value.strip().lower() == "true"
+        else:
+            self._logger.error("Invalid robot stop flag from AAS: %r", value)
+            stop_requested = None
+
+        with self._robot_stop_lock:
+            was_stopped = self._robot_stop
+            self._robot_stop = stop_requested
+
+        if stop_requested is True:
+            with self._robot_command_lock:
+                self._dispatch_sent = False
+                self._charging_sent = False
+                with self._robot_stop_lock:
+                    stop_is_active = self._robot_stop is True
+                if (
+                    was_stopped is not True
+                    and stop_is_active
+                    and self._config.robot_enabled
+                    and self.amr
+                ):
+                    try:
+                        self.amr.stop()
+                        self._logger.info("Robot stop command sent")
+                    except Exception:
+                        self._logger.exception("Failed to stop robot")
+
+        if stop_requested is False:
+            self.check_and_dispatch()
+            self.check_and_charge()
+        return stop_requested
+
+    def _robot_motion_allowed(self) -> bool:
+        """Allow motion only after the AAS explicitly clears robot_stop."""
+        with self._robot_stop_lock:
+            return self._robot_stop is False
+
+    def update_do_task(self, payload: str = "") -> None:
+        """Execute a robot command described by the AAS do_task property."""
+        value = self._agv_client.get_value(self._do_task_idshort)
+        if value is None:
+            self._logger.error("Failed to read do_task command from AAS")
+            return
+
+        try:
+            command = json.loads(value)
+        except json.JSONDecodeError as e:
+            self._logger.error("Invalid JSON in AAS do_task command: %s", e)
+            return
+
+        if not isinstance(command, dict):
+            self._logger.error("AAS do_task command must be a JSON object")
+            return
+
+        action = command.get("command")
+        if action == "doTask":
+            task = command.get("task")
+            attributes = command.get("attributes")
+            if (
+                not isinstance(task, str)
+                or not task.strip()
+                or not isinstance(attributes, str)
+            ):
+                self._logger.error(
+                    "AAS do_task doTask command requires a non-empty task "
+                    "and string attributes"
+                )
+                return
+        elif action not in {"dock", "undock"}:
+            self._logger.error("Unsupported AAS do_task command: %r", action)
+            return
+
+        if not self._config.robot_enabled or self.amr is None:
+            self._logger.error("Cannot execute do_task command: robot operation disabled")
+            return
+
+        with self._robot_command_lock:
+            if not self._robot_motion_allowed():
+                self._logger.info("AAS do_task command blocked by robot_stop")
+                return
+            try:
+                if action == "doTask":
+                    self.amr.doTask(task, attributes)
+                elif action == "dock":
+                    self.amr.dock()
+                else:
+                    self.amr.undock()
+                self._logger.info("Executed AAS do_task command: %s", action)
+            except Exception:
+                self._logger.exception("Failed to execute AAS do_task command: %s", action)
+
+    def check_status(self) -> int | None:
         """Fetch the current battery level from the AGV."""
         if not self._config.robot_enabled or self.amr is None:
-            logger.info("Robot operation disabled")
+            self._logger.info("Robot operation disabled")
             with self._battery_level_lock:
                 self._battery_level = None
             return None
 
         try:
             status = self.amr.status
-            logger.info(
+            self._logger.info(
                 "Robot status: state=%s, charge=%s%%, location=%s, "
                 "localization_score=%s, temperature=%s",
                 status.aramStatus,
@@ -197,14 +336,16 @@ class AGVService(BaseOperationService):
             )
             self._robot_status = str(status.aramStatus).strip().lower()
             self.update_agv_status(status.aramStatus)
+            self.update_loc_score(status.loc_score)
             battery_level = status.stateOfCharge
-            logger.info(f"Battery level fetched: {battery_level}%")
+            self._logger.info(f"Battery level fetched: {battery_level}%")
             with self._battery_level_lock:
                 self._battery_level = battery_level
             return battery_level
         except Exception as e:
-            logger.error(f"Failed to fetch battery level: {e}")
+            self._logger.error(f"Failed to fetch battery level: {e}")
             self.update_agv_status(None)
+            self.update_loc_score(None)
             with self._battery_level_lock:
                 self._battery_level = None
             return None
@@ -216,17 +357,25 @@ class AGVService(BaseOperationService):
 
         value = battery_level if battery_level is not None else 404
         if self._agv_client.set_value("battery_charge", value):
-            logger.info(f"Battery charge uploaded: {value}%")
+            self._logger.info(f"Battery charge uploaded: {value}%")
         else:
-            logger.error(f"Failed to upload battery charge: {value}")
+            self._logger.error(f"Failed to upload battery charge: {value}")
 
     def update_agv_status(self, status: str | None) -> None:
         """Upload the current robot status to the AGV submodel."""
         value = status if status is not None else "404"
         if self._agv_client.set_value("agv_status", value):
-            logger.info(f"AGV status uploaded: {value}")
+            self._logger.info(f"AGV status uploaded: {value}")
         else:
-            logger.error(f"Failed to upload AGV status: {value}")
+            self._logger.error(f"Failed to upload AGV status: {value}")
+
+    def update_loc_score(self, score: float | None) -> None:
+        """Upload the current robot localization score to the AGV submodel."""
+        value = score if score is not None else 404
+        if self._agv_client.set_value("loc_score", value):
+            self._logger.info(f"Localization score uploaded: {value}")
+        else:
+            self._logger.error(f"Failed to upload localization score: {value}")
 
     def check_and_dispatch(self) -> None:
         """Send the AGV for replenishment when supply and battery levels allow it."""
@@ -248,34 +397,42 @@ class AGVService(BaseOperationService):
             return
 
         if battery_level is None or not self._config.robot_enabled or self.amr is None:
-            logger.error(
+            self._logger.error(
                 "Cannot dispatch AGV: battery level is not available."
             )
             return
 
         if battery_level <= min_battery:
-            logger.error(
+            self._logger.error(
                 f"Cannot dispatch AGV: battery level is too low "
                 f"({battery_level}% <= minimum {min_battery}%)."
             )
             return
 
-        try:
-            self.amr.queuePickup(self._replenishment_goal)
-            self._dispatch_sent = True
-            logger.info(
-                f"AGV dispatched to {self._replenishment_goal}: "
-                f"supply={current_supply}, minimum={min_supply}, "
-                f"battery={battery_level}%"
-            )
-        except Exception as e:
-            logger.error(
-                f"Failed to dispatch AGV to {self._replenishment_goal}: {e}"
-            )
+        with self._robot_command_lock:
+            if not self._robot_motion_allowed():
+                self._logger.info("AGV dispatch blocked by robot_stop")
+                return
+            if self._dispatch_sent:
+                return
+            try:
+                self.amr.queuePickup(self._replenishment_goal)
+                self._dispatch_sent = True
+                self._logger.info(
+                    f"AGV dispatched to {self._replenishment_goal}: "
+                    f"supply={current_supply}, minimum={min_supply}, "
+                    f"battery={battery_level}%"
+                )
+            except Exception as e:
+                self._logger.error(
+                    f"Failed to dispatch AGV to {self._replenishment_goal}: {e}"
+                )
 
     def check_and_charge(self) -> None:
         """Dock the AGV when its battery is low and it has no active job."""
         if not self._config.robot_enabled or self.amr is None:
+            return
+        if not self._robot_motion_allowed():
             return
 
         with self._battery_level_lock:
@@ -298,29 +455,35 @@ class AGVService(BaseOperationService):
         try:
             current_job_id = self.amr.info["Queue Job ID"]
         except Exception as e:
-            logger.error(f"Cannot determine whether AGV has an active job: {e}")
+            self._logger.error(f"Cannot determine whether AGV has an active job: {e}")
             return
 
         if current_job_id:
             try:
                 current_job = self.amr.queue[current_job_id]
                 if not current_job.iscomplete:
-                    logger.info(
+                    self._logger.info(
                         f"AGV charging deferred while job '{current_job_id}' is active."
                     )
                     return
             except Exception as e:
-                logger.error(
+                self._logger.error(
                     f"Cannot determine completion of AGV job '{current_job_id}': {e}"
                 )
                 return
 
-        try:
-            self.amr.dock()
-            self._charging_sent = True
-            logger.info(
-                f"AGV sent to charge: battery={battery_level}%, "
-                f"minimum={min_battery}%"
-            )
-        except Exception as e:
-            logger.error(f"Failed to send AGV to charge: {e}")
+        with self._robot_command_lock:
+            if not self._robot_motion_allowed():
+                self._logger.info("AGV charging blocked by robot_stop")
+                return
+            if self._charging_sent:
+                return
+            try:
+                self.amr.dock()
+                self._charging_sent = True
+                self._logger.info(
+                    f"AGV sent to charge: battery={battery_level}%, "
+                    f"minimum={min_battery}%"
+                )
+            except Exception as e:
+                self._logger.error(f"Failed to send AGV to charge: {e}")

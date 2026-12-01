@@ -157,7 +157,7 @@ One service can react to different paths in multiple submodels. Reuse the same
 service instance and select the paths belonging to each submodel:
 
 ```python
-# agv_service is an existing service instance registering these three paths.
+# agv_service is an existing service instance registering these AGV paths.
 services = [agv_service]
 agent_config = AgentConfig(
     listener=ListenerConfig(
@@ -174,7 +174,11 @@ agent_config = AgentConfig(
                 base_url=LOCAL_AAS,
                 submodel_id="https://www.example.com/subodel/agv/1",
                 services=services,
-                operation_topics=["min_battery_allowed"],
+                operation_topics=[
+                    "min_battery_allowed",
+                    "robot_stop",
+                    "do_task",
+                ],
             ),
         ],
     ),
@@ -184,6 +188,23 @@ agent = AasAgent(agent_config, services)
 
 Each watch reads only its selected paths. Service methods remain responsible for
 using the correct repository and submodel for their own REST reads and writes.
+Set the AGV submodel's boolean `robot_stop` property to `true` to send the robot
+stop command and block automatic dispatch and charging commands. Set it back to
+`false` to allow eligible automatic operations again.
+The `do_task` property accepts a JSON object with `command` set to `doTask`,
+`dock`, or `undock`. For example:
+
+```json
+{"command":"doTask","task":"TaskName","attributes":"key=value"}
+{"command":"dock"}
+{"command":"undock"}
+```
+
+`doTask` requires string `task` and `attributes` fields. These manual commands
+are also blocked while `robot_stop` is true.
+Add a string property with idShort `info` to the AGV submodel to receive the
+latest AGV info, warning, or error log message. The separate `agv_status`
+property is excluded from `info`.
 
 The default MQTT filter is `basyx/submodelrepository/submodel/updated` for BaSyx Go.
 On a matching `io.admin-shell.submodel.updated.v1` CloudEvent, the handler reads

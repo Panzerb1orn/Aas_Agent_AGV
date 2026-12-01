@@ -10,6 +10,7 @@ from aas_agent.services.AGV_service.AGV_service import AGVService
 class AGVRefreshIntervalTests(unittest.TestCase):
     def make_service(self, value, fallback=30):
         service = AGVService.__new__(AGVService)
+        service._logger = Mock()
         service._config = Mock()
         service._config.AGV = AGVConfig(Battery_interval_seconds=fallback)
         service._agv_client = Mock()

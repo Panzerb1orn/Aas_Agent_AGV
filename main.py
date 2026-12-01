@@ -117,6 +117,8 @@ def main() -> None:
                     services=[agv_service],
                     operation_topics=[
                         "min_battery_allowed",
+                        "robot_stop",
+                        "do_task",
                     ],
                 ),
             ],
