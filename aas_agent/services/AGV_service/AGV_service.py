@@ -1,5 +1,6 @@
 """AGV_service-py - Reads AGV Battery Percentage, current supply in Production Storage and sends job to AGV if necessary."""
 
+from collections import deque
 from collections.abc import Callable
 import json
 import logging
@@ -16,28 +17,40 @@ logger = logging.getLogger(__name__)
 
 
 class AASInfoLogHandler(logging.Handler):
-    """Write the latest AGV log message to the configured AAS property."""
+    """Keep the latest 100 AGV log messages in the configured AAS property."""
 
     def __init__(self, client: SubmodelRepository, id_short: str) -> None:
         super().__init__(level=logging.INFO)
         self._client = client
         self._id_short = id_short
+        self._lock = threading.Lock()
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s: %(message)s"))
+        existing_value = client.get_value(id_short)
+        existing_entries = (
+            existing_value.splitlines()
+            if isinstance(existing_value, str) and existing_value
+            else []
+        )
+        self._entries: deque[str] = deque(existing_entries[-100:], maxlen=100)
 
     def emit(self, record: logging.LogRecord) -> None:
         message = record.getMessage()
         if message.startswith("AGV status uploaded:"):
             return
 
+        formatted_message = self.format(record).replace("\r", " ").replace("\n", " | ")
         try:
-            if not self._client.set_value(self._id_short, self.format(record)):
-                logger.error(
-                    "Failed to write AGV log message to AAS property %s",
-                    self._id_short,
-                )
+            with self._lock:
+                self._entries.append(formatted_message)
+                history = "\n".join(self._entries)
+                if not self._client.set_value(self._id_short, history):
+                    logger.error(
+                        "Failed to write AGV log history to AAS property %s",
+                        self._id_short,
+                    )
         except Exception:
             logger.exception(
-                "Failed to write AGV log message to AAS property %s",
+                "Failed to write AGV log history to AAS property %s",
                 self._id_short,
             )
 
@@ -99,6 +112,9 @@ class AGVService(BaseOperationService):
         self._min_battery_allowed_idshort = self._config.min_battery_allowed_idshort
         self._robot_stop_idshort = self._config.robot_stop_idshort
         self._do_task_idshort = self._config.do_task_idshort
+        self._battery_charge_idshort = self._config.battery_charge_idshort
+        self._agv_status_idshort = self._config.agv_status_idshort
+        self._loc_score_idshort = self._config.loc_score_idshort
         self._digital_output_paths = tuple(
             (f"o{number}", f"robot_output[{number - 1}]")
             for number in range(1, 11)
@@ -503,7 +519,7 @@ class AGVService(BaseOperationService):
             battery_level = self._battery_level
 
         value = battery_level if battery_level is not None else 404
-        if self._agv_client.set_value("battery_charge", value):
+        if self._agv_client.set_value(self._battery_charge_idshort, value):
             self._logger.info(f"Battery charge uploaded: {value}%")
         else:
             self._logger.error(f"Failed to upload battery charge: {value}")
@@ -511,7 +527,7 @@ class AGVService(BaseOperationService):
     def update_agv_status(self, status: str | None) -> None:
         """Upload the current robot status to the AGV submodel."""
         value = status if status is not None else "404"
-        if self._agv_client.set_value("agv_status", value):
+        if self._agv_client.set_value(self._agv_status_idshort, value):
             self._logger.info(f"AGV status uploaded: {value}")
         else:
             self._logger.error(f"Failed to upload AGV status: {value}")
@@ -519,7 +535,7 @@ class AGVService(BaseOperationService):
     def update_loc_score(self, score: float | None) -> None:
         """Upload the current robot localization score to the AGV submodel."""
         value = score if score is not None else 404
-        if self._agv_client.set_value("loc_score", value):
+        if self._agv_client.set_value(self._loc_score_idshort, value):
             self._logger.info(f"Localization score uploaded: {value}")
         else:
             self._logger.error(f"Failed to upload localization score: {value}")

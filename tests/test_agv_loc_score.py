@@ -15,6 +15,9 @@ class AGVLocScoreTests(unittest.TestCase):
         service._config = Mock(robot_enabled=True)
         service._agv_client = Mock()
         service._agv_client.set_value.return_value = True
+        service._battery_charge_idshort = "Info.battery_charge"
+        service._agv_status_idshort = "Info.agv_status"
+        service._loc_score_idshort = "Info.loc_score"
         service.amr = Mock()
         service.amr.inputs = SimpleNamespace(inputList=[])
         service.amr.status = SimpleNamespace(
@@ -29,7 +32,10 @@ class AGVLocScoreTests(unittest.TestCase):
 
         self.assertEqual(service.check_status(), 78)
 
-        service._agv_client.set_value.assert_any_call("loc_score", 0.95)
+        service._agv_client.set_value.assert_any_call("Info.loc_score", 0.95)
+        service._agv_client.set_value.assert_any_call("Info.agv_status", "idle")
+        service.update_battery_charge()
+        service._agv_client.set_value.assert_any_call("Info.battery_charge", 78)
 
 
 if __name__ == "__main__":

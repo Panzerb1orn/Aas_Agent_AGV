@@ -14,7 +14,7 @@ class AGVRobotStopTests(unittest.TestCase):
         service._config = Mock(robot_enabled=True)
         service._agv_client = Mock()
         service._agv_client.get_value.return_value = stop_value
-        service._robot_stop_idshort = "robot_stop"
+        service._robot_stop_idshort = "Actions.robot_stop"
         service._robot_stop_lock = threading.Lock()
         service._robot_command_lock = threading.Lock()
         service._robot_stop = None

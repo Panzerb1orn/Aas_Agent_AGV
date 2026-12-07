@@ -1,9 +1,7 @@
-"""main.py - Entry point for the AAS agent.
+"""main.py - Entry point for the AGV AAS agent.
 
-Configures and starts an AAS agent with eight EmissionServices
-(Station 0 through 7), using MQTT or polling and sensor data
-from the monitoring submodel to calculate the carbon footprint
-and write it in the AAS.
+Configures and starts an AAS agent with one AGV service, using MQTT
+or polling to monitor the storage and AGV submodels.
 
 Stop: Ctrl+C or `systemctl stop <service>`
 """
@@ -17,11 +15,7 @@ from typing import Final
 from aas_agent import (
     AasAgent,
     AgentConfig,
-    AggregationConfig,
-    EmissionService,
-    EmissionServiceConfig,
     ListenerConfig,
-    SubmodelElementConfig,
     SubmodelWatch,
     AGVService,
     AGVServiceConfig,
@@ -44,34 +38,6 @@ POLL_INTERVAL_SECONDS: Final[float] = 1.0
 LOCAL_AAS: Final[str] = "http://localhost:8082"
 """Base URL of the local AAS instance (edge device)."""
 
-Product_AAS: Final[str] = "http://localhost:8082"
-"""URL of the product AAA instance where the carbon footprint will be written."""
-
-SENSOR_AAS: Final[str] = "http://localhost:8082"
-"""URL of the AAS instance that provides the sensor data."""
-
-CF_SUBMODEL_ID: Final[str] = "https://zhaw.aas.ch/ids/sm/3365_2132_4062_5551"
-"""Submodel ID for the carbon footprint submodel."""
-
-SENSOR_SUBMODEL_ID: Final[str] = "http://example.com/submodel/monitoring"
-"""Submodel ID for the sensor monitoring submodel."""
-
-# =============================================================================
-# Configuration of the agent and services
-# =============================================================================
-""" 
-emission_config_station_0: EmissionServiceConfig = EmissionServiceConfig(
-    base_url=LOCAL_AAS,
-    product_url=Product_AAS,
-    submodel_id=CF_SUBMODEL_ID,
-    sensor=SubmodelElementConfig(SENSOR_AAS, SENSOR_SUBMODEL_ID, "sensorvalue0"),
-    station_index=0,
-    aggregation=AggregationConfig(0.1, 3000),
-)
-EmissionService configuration for station 0 (reads `sensorvalue0`)."""
-
-
-
 # =============================================================================
 # Start
 # =============================================================================
@@ -89,7 +55,8 @@ def main() -> None:
         stop_event.set()
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
-    agv_service = AGVService(AGVServiceConfig())
+    agv_service_config = AGVServiceConfig()
+    agv_service = AGVService(agv_service_config)
     services = [agv_service]
     agent_config = AgentConfig(
         listener=ListenerConfig(
@@ -116,10 +83,10 @@ def main() -> None:
                     ),
                     services=[agv_service],
                     operation_topics=[
-                        "min_battery_allowed",
-                        "refresh_intervall",
-                        "robot_stop",
-                        "do_task",
+                        agv_service_config.min_battery_allowed_idshort,
+                        agv_service_config.refresh_interval_idshort,
+                        agv_service_config.robot_stop_idshort,
+                        agv_service_config.do_task_idshort,
                         *[f"robot_output[{index}]" for index in range(10)],
                     ],
                 ),

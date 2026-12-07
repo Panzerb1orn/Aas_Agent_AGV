@@ -15,7 +15,7 @@ class AGVDoTaskTests(unittest.TestCase):
         service._config = Mock(robot_enabled=True)
         service._agv_client = Mock()
         service._agv_client.get_value.return_value = json.dumps(command)
-        service._do_task_idshort = "do_task"
+        service._do_task_idshort = "Actions.do_task"
         service._robot_stop_lock = threading.Lock()
         service._robot_command_lock = threading.Lock()
         service._robot_stop = robot_stop

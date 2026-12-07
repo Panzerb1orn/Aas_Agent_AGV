@@ -15,7 +15,7 @@ class AGVRefreshIntervalTests(unittest.TestCase):
         service._config = Mock()
         service._config.AGV = AGVConfig(Battery_interval_seconds=fallback)
         service._agv_client = Mock()
-        service._refresh_interval_idshort = "refresh_intervall"
+        service._refresh_interval_idshort = "Settings.refresh_intervall"
         service._agv_client.get_value.return_value = value
         service._refresh_interval_seconds = fallback
         service._refresh_interval_lock = threading.Lock()
@@ -26,7 +26,9 @@ class AGVRefreshIntervalTests(unittest.TestCase):
         service = self.make_service("12")
 
         self.assertEqual(service._get_refresh_interval_seconds(), 12)
-        service._agv_client.get_value.assert_called_once_with("refresh_intervall")
+        service._agv_client.get_value.assert_called_once_with(
+            "Settings.refresh_intervall"
+        )
         service._logger.info.assert_called_once_with(
             "Battery refresh interval loaded from AAS: %s seconds",
             12,
@@ -49,7 +51,9 @@ class AGVRefreshIntervalTests(unittest.TestCase):
 
         self.assertEqual(service._refresh_interval_seconds, 12)
         self.assertTrue(service._refresh_interval_changed.is_set())
-        service._agv_client.get_value.assert_called_once_with("refresh_intervall")
+        service._agv_client.get_value.assert_called_once_with(
+            "Settings.refresh_intervall"
+        )
 
 
 if __name__ == "__main__":

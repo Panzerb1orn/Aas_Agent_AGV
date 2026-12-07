@@ -40,11 +40,14 @@ class AGVServiceConfig:
     # Production storage values
     value_idshort: str = "Red_parts"
     min_number_red_parts: str = "min_number_red_parts"
-    min_battery_allowed_idshort: str = "min_battery_allowed"
-    refresh_interval_idshort: str = "refresh_intervall"
-    robot_stop_idshort: str = "robot_stop"
-    do_task_idshort: str = "do_task"
-    info_idshort: str = "info"
+    min_battery_allowed_idshort: str = "Settings.min_battery_allowed"
+    refresh_interval_idshort: str = "Settings.refresh_intervall"
+    robot_stop_idshort: str = "Actions.robot_stop"
+    do_task_idshort: str = "Actions.do_task"
+    info_idshort: str = "Info.info"
+    battery_charge_idshort: str = "Info.battery_charge"
+    agv_status_idshort: str = "Info.agv_status"
+    loc_score_idshort: str = "Info.loc_score"
     replenishment_goal: str = "ProductionStorage"
 
     # Aggregation settings

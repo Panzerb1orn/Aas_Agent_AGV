@@ -189,10 +189,10 @@ agent = AasAgent(agent_config, services)
 
 Each watch reads only its selected paths. Service methods remain responsible for
 using the correct repository and submodel for their own REST reads and writes.
-Set the AGV submodel's boolean `robot_stop` property to `true` to send the robot
+Set the AGV submodel's boolean `Actions.robot_stop` property to `true` to send the robot
 stop command and block automatic dispatch and charging commands. Set it back to
 `false` to allow eligible automatic operations again.
-The `do_task` property accepts a JSON object with `command` set to `doTask`,
+The `Actions.do_task` property accepts a JSON object with `command` set to `doTask`,
 `dock`, or `undock`. For example:
 
 ```json
@@ -203,7 +203,7 @@ The `do_task` property accepts a JSON object with `command` set to `doTask`,
 
 `doTask` requires string `task` and `attributes` fields. These manual commands
 are also blocked while `robot_stop` is true.
-Add a string property with idShort `info` to the AGV submodel to receive the
+Add a string property at `Info.info` in the AGV submodel to receive the
 latest AGV info, warning, or error log message. The separate `agv_status`
 property is excluded from `info`.
 Changes to watched control properties, including `refresh_intervall`, are
