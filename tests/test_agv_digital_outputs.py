@@ -19,6 +19,7 @@ class AGVDigitalOutputTests(unittest.TestCase):
         service._robot_stop = robot_stop
         service.amr = Mock()
         service.amr.outputs = MagicMock()
+        service.amr.outputs.outputList = [f"o{number}" for number in range(1, 11)]
         return service
 
     def test_sets_same_named_robot_output_from_aas_boolean(self):
@@ -50,6 +51,20 @@ class AGVDigitalOutputTests(unittest.TestCase):
 
         service.amr.outputs.__setitem__.assert_not_called()
         service._logger.error.assert_called_once()
+
+    def test_missing_robot_output_logs_reported_output_list_without_traceback(self):
+        service = self.make_service("true")
+        service.amr.outputs.outputList = ["o6", "o8"]
+
+        service.update_digital_output("o7", "robot_output[6]")
+
+        service.amr.outputs.__setitem__.assert_not_called()
+        service._logger.error.assert_called_once_with(
+            "Robot does not expose digital output %s; "
+            "robot reports outputs: %s",
+            "o7",
+            ["o6", "o8"],
+        )
 
     def test_generated_operation_captures_its_output_id(self):
         service = AGVService.__new__(AGVService)

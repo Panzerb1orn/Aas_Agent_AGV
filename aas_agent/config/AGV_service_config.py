@@ -20,8 +20,8 @@ class AGVConfig:
 @dataclass
 class AGVServiceConfig:
     """Configuration for the AGV service."""
-    robot_enabled: bool = False
-    robot_host: str = "192.168.10.28"
+    robot_enabled: bool = True
+    robot_host: str = "192.168.10.30"
     robot_password: str = "zhaw"
     robot_port: int = 7171
     base_url: str = "http://localhost:8082"

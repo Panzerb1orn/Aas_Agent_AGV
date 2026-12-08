@@ -424,8 +424,8 @@ class AGVService(BaseOperationService):
         expected_names = [f"i{number}" for number in range(1, 11)]
         missing_names = [name for name in expected_names if name not in input_names]
         if missing_names:
-            self._logger.error(
-                "Robot does not expose expected digital inputs: %s",
+            self._logger.warning(
+                "Robot is missing expected digital inputs; skipping them: %s",
                 missing_names,
             )
 
@@ -501,7 +501,18 @@ class AGVService(BaseOperationService):
                 )
                 return
             try:
-                self.amr.outputs[output_id] = output_state
+                outputs = self.amr.outputs
+                available_outputs = outputs.outputList
+                if output_id not in available_outputs:
+                    self._logger.error(
+                        "Robot does not expose digital output %s; "
+                        "robot reports outputs: %s",
+                        output_id,
+                        available_outputs,
+                    )
+                    return
+
+                outputs[output_id] = output_state
                 self._logger.info(
                     "Robot digital output %s set to %s",
                     output_id,
@@ -534,7 +545,7 @@ class AGVService(BaseOperationService):
 
     def update_loc_score(self, score: float | None) -> None:
         """Upload the current robot localization score to the AGV submodel."""
-        value = score if score is not None else 404
+        value = int(round(score)) if score is not None else 404
         if self._agv_client.set_value(self._loc_score_idshort, value):
             self._logger.info(f"Localization score uploaded: {value}")
         else:

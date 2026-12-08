@@ -55,7 +55,7 @@ class AGVDigitalInputTests(unittest.TestCase):
         service._agv_client.set_value.assert_called_once_with(
             "robot_input[0]", "true"
         )
-        service._logger.error.assert_called_once()
+        service._logger.warning.assert_called_once()
 
 
 if __name__ == "__main__":
